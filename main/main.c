@@ -127,16 +127,14 @@ static void wifi_init_sta(void) {
   }
 }
 
+extern const uint8_t index_html_start[] asm("_binary_index_html_start");
+extern const uint8_t index_html_end[] asm("_binary_index_html_end");
+
 static esp_err_t hello_get_handler(httpd_req_t *req) {
-  static const char hello_html[] =
-      "<!DOCTYPE html>"
-      "<html><head><title>ESP32 Dashboard</title></head>"
-      "<body><h1>Hello World</h1>"
-      "<p>Served from an ESP32 over Wi-Fi.</p>"
-      "</body></html>";
+  size_t index_html_len = index_html_end - index_html_start;
 
   httpd_resp_set_type(req, "text/html");
-  return httpd_resp_send(req, hello_html, HTTPD_RESP_USE_STRLEN);
+  return httpd_resp_send(req, (const char *)index_html_start, index_html_len);
 }
 
 static const httpd_uri_t hello_uri = {
