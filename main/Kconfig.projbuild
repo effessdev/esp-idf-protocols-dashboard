@@ -1,0 +1,22 @@
+menu "Protocols Dashboard Wi-Fi Configuration"
+
+    config DASHBOARD_WIFI_SSID
+        string "WiFi SSID"
+        default "myssid"
+        help
+            SSID (network name) of the home Wi-Fi router to connect to.
+
+    config DASHBOARD_WIFI_PASSWORD
+        string "WiFi Password"
+        default "mypassword"
+        help
+            WPA/WPA2 password for the Wi-Fi network above.
+            Stored only in sdkconfig (not committed to source), not in main.c.
+
+    config DASHBOARD_WIFI_MAXIMUM_RETRY
+        int "Maximum connection retries"
+        default 5
+        help
+            Number of connection attempts before giving up.
+
+endmenu
