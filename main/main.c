@@ -2,10 +2,12 @@
 #include "esp_http_server.h"
 #include "esp_log.h"
 #include "esp_netif.h"
+#include "esp_timer.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
 #include "nvs_flash.h"
+#include <stdbool.h>
 #include <string.h>
 
 #define WIFI_SSID CONFIG_DASHBOARD_WIFI_SSID
@@ -21,6 +23,26 @@ static EventGroupHandle_t s_wifi_event_group;
 #define WIFI_FAIL_BIT BIT1
 
 static int s_retry_num = 0;
+static bool s_connected_once = false;
+
+static esp_timer_handle_t s_reconnect_timer;
+static const uint32_t s_backoff_ms[] = {1000, 2000, 4000, 8000, 16000, 32000};
+#define BACKOFF_LEVELS (sizeof(s_backoff_ms) / sizeof(s_backoff_ms[0]))
+static int s_backoff_level = 0;
+
+static void reconnect_timer_callback(void *arg) {
+  ESP_LOGI(TAG, "Reconnect timer fired, attempting to connect");
+  esp_wifi_connect();
+}
+
+static void schedule_reconnect(void) {
+  uint32_t delay_ms = s_backoff_ms[s_backoff_level];
+  if (s_backoff_level < (int)BACKOFF_LEVELS - 1) {
+    s_backoff_level++;
+  }
+  ESP_LOGI(TAG, "Scheduling reconnect in %lu ms", (unsigned long)delay_ms);
+  esp_timer_start_once(s_reconnect_timer, (uint64_t)delay_ms * 1000);
+}
 
 static void wifi_event_handler(void *arg, esp_event_base_t event_base,
                                int32_t event_id, void *event_data) {
@@ -28,25 +50,37 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base,
     esp_wifi_connect();
   } else if (event_base == WIFI_EVENT &&
              event_id == WIFI_EVENT_STA_DISCONNECTED) {
-    if (s_retry_num < WIFI_MAX_RETRY) {
-      esp_wifi_connect();
+    xEventGroupClearBits(s_wifi_event_group, WIFI_CONNECTED_BIT);
+    if (s_connected_once) {
+      ESP_LOGI(TAG, "Disconnected from AP, scheduling reconnect...");
+      schedule_reconnect();
+    } else if (s_retry_num < WIFI_MAX_RETRY) {
       s_retry_num++;
       ESP_LOGI(TAG, "Retrying connection to AP (%d/%d)", s_retry_num,
                WIFI_MAX_RETRY);
+      schedule_reconnect();
     } else {
       xEventGroupSetBits(s_wifi_event_group, WIFI_FAIL_BIT);
+      ESP_LOGI(TAG, "Connection to AP failed");
     }
-    ESP_LOGI(TAG, "Connection to AP failed");
   } else if (event_base == IP_EVENT && event_id == IP_EVENT_STA_GOT_IP) {
     ip_event_got_ip_t *event = (ip_event_got_ip_t *)event_data;
     ESP_LOGI(TAG, "Got IP: " IPSTR, IP2STR(&event->ip_info.ip));
     s_retry_num = 0;
+    s_backoff_level = 0;
+    s_connected_once = true;
     xEventGroupSetBits(s_wifi_event_group, WIFI_CONNECTED_BIT);
   }
 }
 
 static void wifi_init_sta(void) {
   s_wifi_event_group = xEventGroupCreate();
+
+  const esp_timer_create_args_t reconnect_timer_args = {
+      .callback = &reconnect_timer_callback,
+      .name = "wifi_reconnect",
+  };
+  ESP_ERROR_CHECK(esp_timer_create(&reconnect_timer_args, &s_reconnect_timer));
 
   ESP_ERROR_CHECK(esp_netif_init());
   ESP_ERROR_CHECK(esp_event_loop_create_default());
