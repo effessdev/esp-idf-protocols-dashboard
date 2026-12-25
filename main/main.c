@@ -40,8 +40,10 @@ static int s_retry_num = 0;
 static bool s_connected_once = false;
 
 static esp_timer_handle_t s_reconnect_timer;
-static const uint32_t s_backoff_ms[] = {1000, 2000, 4000, 8000, 16000, 32000};
-#define BACKOFF_LEVELS (sizeof(s_backoff_ms) / sizeof(s_backoff_ms[0]))
+static const uint32_t s_backoff_ms[] = {1000, 2000,  4000,
+                                        8000, 16000, 32000};
+#define BACKOFF_LEVELS                                               \
+  (sizeof(s_backoff_ms) / sizeof(s_backoff_ms[0]))
 static int s_backoff_level = 0;
 
 static void reconnect_timer_callback(void *arg) {
@@ -54,7 +56,8 @@ static void schedule_reconnect(void) {
   if (s_backoff_level < (int)BACKOFF_LEVELS - 1) {
     s_backoff_level++;
   }
-  ESP_LOGI(TAG, "Scheduling reconnect in %lu ms", (unsigned long)delay_ms);
+  ESP_LOGI(TAG, "Scheduling reconnect in %lu ms",
+           (unsigned long)delay_ms);
   esp_timer_start_once(s_reconnect_timer, (uint64_t)delay_ms * 1000);
 }
 
@@ -77,7 +80,8 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base,
       xEventGroupSetBits(s_wifi_event_group, WIFI_FAIL_BIT);
       ESP_LOGI(TAG, "Connection to AP failed");
     }
-  } else if (event_base == IP_EVENT && event_id == IP_EVENT_STA_GOT_IP) {
+  } else if (event_base == IP_EVENT &&
+             event_id == IP_EVENT_STA_GOT_IP) {
     ip_event_got_ip_t *event = (ip_event_got_ip_t *)event_data;
     ESP_LOGI(TAG, "Got IP: " IPSTR, IP2STR(&event->ip_info.ip));
     s_retry_num = 0;
@@ -94,7 +98,8 @@ static void wifi_init_sta(void) {
       .callback = &reconnect_timer_callback,
       .name = "wifi_reconnect",
   };
-  ESP_ERROR_CHECK(esp_timer_create(&reconnect_timer_args, &s_reconnect_timer));
+  ESP_ERROR_CHECK(
+      esp_timer_create(&reconnect_timer_args, &s_reconnect_timer));
 
   ESP_ERROR_CHECK(esp_netif_init());
   ESP_ERROR_CHECK(esp_event_loop_create_default());
@@ -125,11 +130,12 @@ static void wifi_init_sta(void) {
   ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wifi_config));
   ESP_ERROR_CHECK(esp_wifi_start());
 
-  ESP_LOGI(TAG, "wifi_init_sta finished, connecting to SSID:%s", WIFI_SSID);
+  ESP_LOGI(TAG, "wifi_init_sta finished, connecting to SSID:%s",
+           WIFI_SSID);
 
-  EventBits_t bits = xEventGroupWaitBits(s_wifi_event_group,
-                                         WIFI_CONNECTED_BIT | WIFI_FAIL_BIT,
-                                         pdFALSE, pdFALSE, portMAX_DELAY);
+  EventBits_t bits = xEventGroupWaitBits(
+      s_wifi_event_group, WIFI_CONNECTED_BIT | WIFI_FAIL_BIT, pdFALSE,
+      pdFALSE, portMAX_DELAY);
 
   if (bits & WIFI_CONNECTED_BIT) {
     ESP_LOGI(TAG, "Connected to AP SSID:%s", WIFI_SSID);
@@ -141,14 +147,16 @@ static void wifi_init_sta(void) {
   }
 }
 
-extern const uint8_t index_html_start[] asm("_binary_index_html_start");
+extern const uint8_t
+    index_html_start[] asm("_binary_index_html_start");
 extern const uint8_t index_html_end[] asm("_binary_index_html_end");
 
 static esp_err_t hello_get_handler(httpd_req_t *req) {
   size_t index_html_len = index_html_end - index_html_start;
 
   httpd_resp_set_type(req, "text/html");
-  return httpd_resp_send(req, (const char *)index_html_start, index_html_len);
+  return httpd_resp_send(req, (const char *)index_html_start,
+                         index_html_len);
 }
 
 static const httpd_uri_t hello_uri = {
@@ -178,7 +186,8 @@ static esp_err_t ws_handler(httpd_req_t *req) {
 
   esp_err_t ret = httpd_ws_recv_frame(req, &ws_pkt, 0);
   if (ret != ESP_OK) {
-    ESP_LOGE(TAG, "httpd_ws_recv_frame failed to get length: %d", ret);
+    ESP_LOGE(TAG, "httpd_ws_recv_frame failed to get length: %d",
+             ret);
     return ret;
   }
 
@@ -245,14 +254,16 @@ static void ws_broadcast(const char *data, size_t len) {
     return;
   }
 
-  ws_async_arg_t *arg = (ws_async_arg_t *)malloc(sizeof(ws_async_arg_t));
+  ws_async_arg_t *arg =
+      (ws_async_arg_t *)malloc(sizeof(ws_async_arg_t));
   if (arg == NULL) {
     ESP_LOGE(TAG, "Failed to allocate WS broadcast buffer");
     return;
   }
 
   arg->hd = s_server;
-  size_t copy_len = len < sizeof(arg->data) - 1 ? len : sizeof(arg->data) - 1;
+  size_t copy_len =
+      len < sizeof(arg->data) - 1 ? len : sizeof(arg->data) - 1;
   memcpy(arg->data, data, copy_len);
   arg->data[copy_len] = '\0';
   arg->len = copy_len;
@@ -271,7 +282,8 @@ static httpd_handle_t start_webserver(void) {
     s_ws_clients[i] = -1;
   }
 
-  ESP_LOGI(TAG, "Starting HTTP server on port %d", config.server_port);
+  ESP_LOGI(TAG, "Starting HTTP server on port %d",
+           config.server_port);
   if (httpd_start(&server, &config) == ESP_OK) {
     httpd_register_uri_handler(server, &hello_uri);
     httpd_register_uri_handler(server, &ws_uri);
@@ -293,13 +305,15 @@ static void uart_init(void) {
       .source_clk = UART_SCLK_DEFAULT,
   };
 
-  ESP_ERROR_CHECK(
-      uart_driver_install(UART_PORT_NUM, UART_BUF_SIZE * 2, 0, 0, NULL, 0));
+  ESP_ERROR_CHECK(uart_driver_install(
+      UART_PORT_NUM, UART_BUF_SIZE * 2, 0, 0, NULL, 0));
   ESP_ERROR_CHECK(uart_param_config(UART_PORT_NUM, &uart_config));
-  ESP_ERROR_CHECK(uart_set_pin(UART_PORT_NUM, UART_TX_PIN, UART_RX_PIN,
-                               UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE));
+  ESP_ERROR_CHECK(uart_set_pin(UART_PORT_NUM, UART_TX_PIN,
+                               UART_RX_PIN, UART_PIN_NO_CHANGE,
+                               UART_PIN_NO_CHANGE));
 
-  ESP_LOGI(UART_TAG, "UART%d initialized: TX=GPIO%d RX=GPIO%d baud=%d",
+  ESP_LOGI(UART_TAG,
+           "UART%d initialized: TX=GPIO%d RX=GPIO%d baud=%d",
            UART_PORT_NUM, UART_TX_PIN, UART_RX_PIN, UART_BAUD_RATE);
 }
 
