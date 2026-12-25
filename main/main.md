@@ -59,3 +59,7 @@ S = start, T = stop.
 - `rx_io_num` — RX GPIO (or `UART_PIN_NO_CHANGE`)
 - `rts_io_num` — RTS GPIO (or `UART_PIN_NO_CHANGE`)
 - `cts_io_num` — CTS GPIO (or `UART_PIN_NO_CHANGE`)
+
+### Tips
+
+On ESP-IDF, you can call uart_set_pin(UART_PORT_NUM, tx_io_num, rx_io_num, rts_io_num, cts_io_num) at runtime to reassign TX, RX, RTS, and CTS to different GPIOs, subject to chip-specific pin constraints (such as input-only GPIOs for TX or RTC/strapping pins).
