@@ -1,3 +1,4 @@
+#include "driver/uart.h"
 #include "esp_event.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
@@ -6,6 +7,7 @@
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
+#include "freertos/task.h"
 #include "nvs_flash.h"
 #include <stdbool.h>
 #include <string.h>
@@ -14,7 +16,19 @@
 #define WIFI_PASS CONFIG_DASHBOARD_WIFI_PASSWORD
 #define WIFI_MAX_RETRY CONFIG_DASHBOARD_WIFI_MAXIMUM_RETRY
 
+#define UART_PORT_NUM UART_NUM_1
+#define UART_TX_PIN 17
+#define UART_RX_PIN 16
+#define UART_BAUD_RATE 115200
+#define UART_BUF_SIZE 256
+
+#define MAX_WS_CLIENTS 4
+
 static const char *TAG = "wifi_station";
+static const char *UART_TAG = "uart_task";
+
+static httpd_handle_t s_server = NULL;
+static int s_ws_clients[MAX_WS_CLIENTS];
 
 static httpd_handle_t start_webserver(void);
 
@@ -144,18 +158,171 @@ static const httpd_uri_t hello_uri = {
     .user_ctx = NULL,
 };
 
+static esp_err_t ws_handler(httpd_req_t *req) {
+  if (req->method == HTTP_GET) {
+    int fd = httpd_req_to_sockfd(req);
+    ESP_LOGI(TAG, "WS client connected, fd=%d", fd);
+    for (int i = 0; i < MAX_WS_CLIENTS; i++) {
+      if (s_ws_clients[i] == -1) {
+        s_ws_clients[i] = fd;
+        break;
+      }
+    }
+    return ESP_OK;
+  }
+
+  httpd_ws_frame_t ws_pkt;
+  uint8_t buf[128] = {0};
+  memset(&ws_pkt, 0, sizeof(httpd_ws_frame_t));
+  ws_pkt.type = HTTPD_WS_TYPE_TEXT;
+
+  esp_err_t ret = httpd_ws_recv_frame(req, &ws_pkt, 0);
+  if (ret != ESP_OK) {
+    ESP_LOGE(TAG, "httpd_ws_recv_frame failed to get length: %d", ret);
+    return ret;
+  }
+
+  if (ws_pkt.len && ws_pkt.len < sizeof(buf)) {
+    ws_pkt.payload = buf;
+    ret = httpd_ws_recv_frame(req, &ws_pkt, ws_pkt.len);
+    if (ret != ESP_OK) {
+      ESP_LOGE(TAG, "httpd_ws_recv_frame failed: %d", ret);
+      return ret;
+    }
+  }
+
+  if (ws_pkt.type == HTTPD_WS_TYPE_CLOSE) {
+    int fd = httpd_req_to_sockfd(req);
+    ESP_LOGI(TAG, "WS client disconnected, fd=%d", fd);
+    for (int i = 0; i < MAX_WS_CLIENTS; i++) {
+      if (s_ws_clients[i] == fd) {
+        s_ws_clients[i] = -1;
+      }
+    }
+  }
+
+  return ESP_OK;
+}
+
+static const httpd_uri_t ws_uri = {
+    .uri = "/ws",
+    .method = HTTP_GET,
+    .handler = ws_handler,
+    .is_websocket = true,
+};
+
+typedef struct {
+  httpd_handle_t hd;
+  char data[UART_BUF_SIZE];
+  size_t len;
+} ws_async_arg_t;
+
+static void ws_async_send(void *arg) {
+  ws_async_arg_t *a = (ws_async_arg_t *)arg;
+  httpd_ws_frame_t ws_pkt;
+  memset(&ws_pkt, 0, sizeof(httpd_ws_frame_t));
+  ws_pkt.type = HTTPD_WS_TYPE_TEXT;
+  ws_pkt.payload = (uint8_t *)a->data;
+  ws_pkt.len = a->len;
+
+  for (int i = 0; i < MAX_WS_CLIENTS; i++) {
+    if (s_ws_clients[i] != -1) {
+      esp_err_t ret =
+          httpd_ws_send_frame_async(a->hd, s_ws_clients[i], &ws_pkt);
+      if (ret != ESP_OK) {
+        ESP_LOGW(TAG, "WS send failed for fd=%d, dropping client",
+                 s_ws_clients[i]);
+        s_ws_clients[i] = -1;
+      }
+    }
+  }
+
+  free(a);
+}
+
+static void ws_broadcast(const char *data, size_t len) {
+  if (s_server == NULL) {
+    return;
+  }
+
+  ws_async_arg_t *arg = (ws_async_arg_t *)malloc(sizeof(ws_async_arg_t));
+  if (arg == NULL) {
+    ESP_LOGE(TAG, "Failed to allocate WS broadcast buffer");
+    return;
+  }
+
+  arg->hd = s_server;
+  size_t copy_len = len < sizeof(arg->data) - 1 ? len : sizeof(arg->data) - 1;
+  memcpy(arg->data, data, copy_len);
+  arg->data[copy_len] = '\0';
+  arg->len = copy_len;
+
+  if (httpd_queue_work(s_server, ws_async_send, arg) != ESP_OK) {
+    ESP_LOGW(TAG, "Failed to queue WS broadcast work");
+    free(arg);
+  }
+}
+
 static httpd_handle_t start_webserver(void) {
   httpd_handle_t server = NULL;
   httpd_config_t config = HTTPD_DEFAULT_CONFIG();
 
+  for (int i = 0; i < MAX_WS_CLIENTS; i++) {
+    s_ws_clients[i] = -1;
+  }
+
   ESP_LOGI(TAG, "Starting HTTP server on port %d", config.server_port);
   if (httpd_start(&server, &config) == ESP_OK) {
     httpd_register_uri_handler(server, &hello_uri);
+    httpd_register_uri_handler(server, &ws_uri);
+    s_server = server;
     return server;
   }
 
   ESP_LOGE(TAG, "Failed to start HTTP server");
   return NULL;
+}
+
+static void uart_init(void) {
+  uart_config_t uart_config = {
+      .baud_rate = UART_BAUD_RATE,
+      .data_bits = UART_DATA_8_BITS,
+      .parity = UART_PARITY_DISABLE,
+      .stop_bits = UART_STOP_BITS_1,
+      .flow_ctrl = UART_HW_FLOWCTRL_DISABLE,
+      .source_clk = UART_SCLK_DEFAULT,
+  };
+
+  ESP_ERROR_CHECK(
+      uart_driver_install(UART_PORT_NUM, UART_BUF_SIZE * 2, 0, 0, NULL, 0));
+  ESP_ERROR_CHECK(uart_param_config(UART_PORT_NUM, &uart_config));
+  ESP_ERROR_CHECK(uart_set_pin(UART_PORT_NUM, UART_TX_PIN, UART_RX_PIN,
+                               UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE));
+
+  ESP_LOGI(UART_TAG, "UART%d initialized: TX=GPIO%d RX=GPIO%d baud=%d",
+           UART_PORT_NUM, UART_TX_PIN, UART_RX_PIN, UART_BAUD_RATE);
+}
+
+static void uart_read_task(void *arg) {
+  uint8_t *data = (uint8_t *)malloc(UART_BUF_SIZE);
+  if (data == NULL) {
+    ESP_LOGE(UART_TAG, "Failed to allocate UART read buffer");
+    vTaskDelete(NULL);
+    return;
+  }
+
+  while (1) {
+    int len = uart_read_bytes(UART_PORT_NUM, data, UART_BUF_SIZE - 1,
+                              pdMS_TO_TICKS(100));
+    if (len > 0) {
+      data[len] = '\0';
+      ESP_LOGI(UART_TAG, "Received %d bytes: %s", len, (char *)data);
+      ws_broadcast((const char *)data, (size_t)len);
+    }
+  }
+
+  free(data);
+  vTaskDelete(NULL);
 }
 
 void app_main(void) {
@@ -166,6 +333,9 @@ void app_main(void) {
     ret = nvs_flash_init();
   }
   ESP_ERROR_CHECK(ret);
+
+  uart_init();
+  xTaskCreate(uart_read_task, "uart_read_task", 4096, NULL, 5, NULL);
 
   ESP_LOGI(TAG, "Starting Wi-Fi station");
   wifi_init_sta();

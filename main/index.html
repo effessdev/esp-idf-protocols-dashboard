@@ -4,7 +4,26 @@
     <title>ESP32 Dashboard</title>
   </head>
   <body>
-    <h1>Hello World</h1>
-    <p>Served from an ESP32 over Wi-Fi.</p>
+    <h1>ESP32 Protocols Dashboard</h1>
+    <h2>UART Data</h2>
+    <pre id="log"></pre>
+    <script>
+      const log = document.getElementById("log");
+      const ws = new WebSocket("ws://" + location.host + "/ws");
+
+      ws.onopen = () => {
+        log.textContent += "[connected]\n";
+      };
+      ws.onclose = () => {
+        log.textContent += "[disconnected]\n";
+      };
+      ws.onerror = () => {
+        log.textContent += "[error]\n";
+      };
+      ws.onmessage = (event) => {
+        log.textContent += event.data + "\n";
+        window.scrollTo(0, document.body.scrollHeight);
+      };
+    </script>
   </body>
 </html>
