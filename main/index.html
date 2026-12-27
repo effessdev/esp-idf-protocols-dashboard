@@ -57,6 +57,9 @@
         padding: 0.5em 1em;
         background: var(--header-bg);
         border-bottom: 1px solid var(--border);
+        display: flex;
+        align-items: center;
+        gap: 0.5em;
       }
 
       header h1 {
@@ -146,26 +149,27 @@
   <body>
     <header>
       <h1>ESP32 Protocols Dashboard</h1>
+      <span class="dot" id="dot-global"></span>
     </header>
     <div class="grid">
       <div class="col">
-        <h2>UART<span class="dot" id="dot-uart"></span></h2>
+        <h2>UART</h2>
         <pre class="term" id="term-uart"></pre>
       </div>
       <div class="col">
-        <h2>SPI<span class="dot" id="dot-spi"></span></h2>
+        <h2>SPI</h2>
         <pre class="term" id="term-spi"></pre>
       </div>
       <div class="col">
-        <h2>I2C<span class="dot" id="dot-i2c"></span></h2>
+        <h2>I2C</h2>
         <pre class="term" id="term-i2c"></pre>
       </div>
       <div class="col">
-        <h2>CAN<span class="dot" id="dot-can"></span></h2>
+        <h2>CAN</h2>
         <pre class="term" id="term-can"></pre>
       </div>
       <div class="col">
-        <h2>I2S<span class="dot" id="dot-i2s"></span></h2>
+        <h2>I2S</h2>
         <pre class="term" id="term-i2s"></pre>
       </div>
     </div>
@@ -174,9 +178,14 @@
         const MAX_LINES = 2000;
         const FLUSH_MS = 100;
 
+        const globalDot = document.getElementById("dot-global");
+
+        function setGlobalConnected(on) {
+          if (globalDot) globalDot.classList.toggle("on", !!on);
+        }
+
         function makeTerminal(key) {
           const el = document.getElementById("term-" + key);
-          const dot = document.getElementById("dot-" + key);
           let lines = [];
           let dirty = false;
 
@@ -202,13 +211,9 @@
             }
           }
 
-          function setConnected(on) {
-            if (dot) dot.classList.toggle("on", !!on);
-          }
-
           setInterval(flush, FLUSH_MS);
 
-          return { push: push, setConnected: setConnected };
+          return { push: push };
         }
 
         const terminals = {
@@ -224,11 +229,11 @@
           const ws = new WebSocket("ws://" + location.host + "/ws");
 
           ws.onopen = () => {
-            term.setConnected(true);
+            setGlobalConnected(true);
             term.push("[connected]");
           };
           ws.onclose = () => {
-            term.setConnected(false);
+            setGlobalConnected(false);
             term.push("[disconnected]");
             setTimeout(connectUart, 2000);
           };
