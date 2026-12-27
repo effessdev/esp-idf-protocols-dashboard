@@ -1,29 +1,247 @@
 <!doctype html>
-<html>
+<html lang="en">
   <head>
-    <title>ESP32 Dashboard</title>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <title>ESP32 Protocols Dashboard</title>
+    <style>
+      :root {
+        --bg: #f3f3f3;
+        --panel: #ffffff;
+        --fg: #1a1a1a;
+        --border: #d0d0d0;
+        --muted: #999999;
+        --accent-on: #2fa84f;
+        --accent-off: #bbbbbb;
+        --header-bg: #e9e9e9;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #121212;
+          --panel: #1a1a1a;
+          --fg: #d8d8d8;
+          --border: #333333;
+          --muted: #666666;
+          --accent-on: #3ddc66;
+          --accent-off: #4a4a4a;
+          --header-bg: #1e1e1e;
+        }
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+        padding: 0;
+        overscroll-behavior: none;
+      }
+
+      body {
+        display: flex;
+        flex-direction: column;
+        background: var(--bg);
+        color: var(--fg);
+        font-family:
+          "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+      }
+
+      header {
+        flex: 0 0 auto;
+        padding: 0.5em 1em;
+        background: var(--header-bg);
+        border-bottom: 1px solid var(--border);
+      }
+
+      header h1 {
+        margin: 0;
+        font-size: 1em;
+        font-weight: 600;
+        letter-spacing: 0.02em;
+      }
+
+      .grid {
+        flex: 1 1 auto;
+        min-height: 0;
+        display: grid;
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+      }
+
+      .col {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+        min-height: 0;
+        border-right: 1px solid var(--border);
+        background: var(--panel);
+      }
+
+      .col:last-child {
+        border-right: none;
+      }
+
+      .col h2 {
+        flex: 0 0 auto;
+        margin: 0;
+        padding: 0.5em 0.3em;
+        text-align: center;
+        font-size: 0.85em;
+        font-weight: 600;
+        background: var(--header-bg);
+        border-bottom: 1px solid var(--border);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .dot {
+        display: inline-block;
+        width: 0.5em;
+        height: 0.5em;
+        margin-left: 0.4em;
+        border-radius: 50%;
+        background: var(--accent-off);
+        vertical-align: middle;
+      }
+
+      .dot.on {
+        background: var(--accent-on);
+      }
+
+      .term {
+        flex: 1 1 auto;
+        min-height: 0;
+        margin: 0;
+        padding: 0.5em;
+        overflow-y: auto;
+        overflow-x: hidden;
+        white-space: pre-wrap;
+        word-break: break-all;
+        overflow-wrap: anywhere;
+        font-size: 0.78em;
+        line-height: 1.3em;
+      }
+
+      .term:empty::after {
+        content: "\2014";
+        color: var(--muted);
+      }
+
+      .term::-webkit-scrollbar {
+        width: 8px;
+      }
+
+      .term::-webkit-scrollbar-thumb {
+        background: var(--border);
+        border-radius: 4px;
+      }
+    </style>
   </head>
   <body>
-    <h1>ESP32 Protocols Dashboard</h1>
-    <h2>UART Data</h2>
-    <pre id="log"></pre>
+    <header>
+      <h1>ESP32 Protocols Dashboard</h1>
+    </header>
+    <div class="grid">
+      <div class="col">
+        <h2>UART<span class="dot" id="dot-uart"></span></h2>
+        <pre class="term" id="term-uart"></pre>
+      </div>
+      <div class="col">
+        <h2>SPI<span class="dot" id="dot-spi"></span></h2>
+        <pre class="term" id="term-spi"></pre>
+      </div>
+      <div class="col">
+        <h2>I2C<span class="dot" id="dot-i2c"></span></h2>
+        <pre class="term" id="term-i2c"></pre>
+      </div>
+      <div class="col">
+        <h2>CAN<span class="dot" id="dot-can"></span></h2>
+        <pre class="term" id="term-can"></pre>
+      </div>
+      <div class="col">
+        <h2>I2S<span class="dot" id="dot-i2s"></span></h2>
+        <pre class="term" id="term-i2s"></pre>
+      </div>
+    </div>
     <script>
-      const log = document.getElementById("log");
-      const ws = new WebSocket("ws://" + location.host + "/ws");
+      (function () {
+        const MAX_LINES = 2000;
+        const FLUSH_MS = 100;
 
-      ws.onopen = () => {
-        log.textContent += "[connected]\n";
-      };
-      ws.onclose = () => {
-        log.textContent += "[disconnected]\n";
-      };
-      ws.onerror = () => {
-        log.textContent += "[error]\n";
-      };
-      ws.onmessage = (event) => {
-        log.textContent += event.data + "\n";
-        window.scrollTo(0, document.body.scrollHeight);
-      };
+        function makeTerminal(key) {
+          const el = document.getElementById("term-" + key);
+          const dot = document.getElementById("dot-" + key);
+          let lines = [];
+          let dirty = false;
+
+          function push(text) {
+            const parts = String(text).split("\n");
+            for (const part of parts) {
+              lines.push(part);
+            }
+            if (lines.length > MAX_LINES) {
+              lines = lines.slice(lines.length - MAX_LINES);
+            }
+            dirty = true;
+          }
+
+          function flush() {
+            if (!dirty) return;
+            dirty = false;
+            const nearBottom =
+              el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+            el.textContent = lines.join("\n");
+            if (nearBottom) {
+              el.scrollTop = el.scrollHeight;
+            }
+          }
+
+          function setConnected(on) {
+            if (dot) dot.classList.toggle("on", !!on);
+          }
+
+          setInterval(flush, FLUSH_MS);
+
+          return { push: push, setConnected: setConnected };
+        }
+
+        const terminals = {
+          uart: makeTerminal("uart"),
+          spi: makeTerminal("spi"),
+          i2c: makeTerminal("i2c"),
+          can: makeTerminal("can"),
+          i2s: makeTerminal("i2s"),
+        };
+
+        function connectUart() {
+          const term = terminals.uart;
+          const ws = new WebSocket("ws://" + location.host + "/ws");
+
+          ws.onopen = () => {
+            term.setConnected(true);
+            term.push("[connected]");
+          };
+          ws.onclose = () => {
+            term.setConnected(false);
+            term.push("[disconnected]");
+            setTimeout(connectUart, 2000);
+          };
+          ws.onerror = () => {
+            term.push("[error]");
+          };
+          ws.onmessage = (event) => {
+            term.push(event.data);
+          };
+        }
+
+        connectUart();
+      })();
     </script>
   </body>
 </html>
