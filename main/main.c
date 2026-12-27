@@ -28,7 +28,6 @@ static const char *TAG = "wifi_station";
 static const char *UART_TAG = "uart_task";
 
 static httpd_handle_t s_server = NULL;
-static int s_ws_clients[MAX_WS_CLIENTS];
 
 static httpd_handle_t start_webserver(void);
 
@@ -168,14 +167,8 @@ static const httpd_uri_t hello_uri = {
 
 static esp_err_t ws_handler(httpd_req_t *req) {
   if (req->method == HTTP_GET) {
-    int fd = httpd_req_to_sockfd(req);
-    ESP_LOGI(TAG, "WS client connected, fd=%d", fd);
-    for (int i = 0; i < MAX_WS_CLIENTS; i++) {
-      if (s_ws_clients[i] == -1) {
-        s_ws_clients[i] = fd;
-        break;
-      }
-    }
+    ESP_LOGI(TAG, "WS client connected, fd=%d",
+             httpd_req_to_sockfd(req));
     return ESP_OK;
   }
 
@@ -201,13 +194,8 @@ static esp_err_t ws_handler(httpd_req_t *req) {
   }
 
   if (ws_pkt.type == HTTPD_WS_TYPE_CLOSE) {
-    int fd = httpd_req_to_sockfd(req);
-    ESP_LOGI(TAG, "WS client disconnected, fd=%d", fd);
-    for (int i = 0; i < MAX_WS_CLIENTS; i++) {
-      if (s_ws_clients[i] == fd) {
-        s_ws_clients[i] = -1;
-      }
-    }
+    ESP_LOGI(TAG, "WS client disconnected, fd=%d",
+             httpd_req_to_sockfd(req));
   }
 
   return ESP_OK;
@@ -230,19 +218,34 @@ static void ws_async_send(void *arg) {
   ws_async_arg_t *a = (ws_async_arg_t *)arg;
   httpd_ws_frame_t ws_pkt;
   memset(&ws_pkt, 0, sizeof(httpd_ws_frame_t));
+  ws_pkt.final = true;
   ws_pkt.type = HTTPD_WS_TYPE_TEXT;
   ws_pkt.payload = (uint8_t *)a->data;
   ws_pkt.len = a->len;
 
-  for (int i = 0; i < MAX_WS_CLIENTS; i++) {
-    if (s_ws_clients[i] != -1) {
-      esp_err_t ret =
-          httpd_ws_send_frame_async(a->hd, s_ws_clients[i], &ws_pkt);
-      if (ret != ESP_OK) {
-        ESP_LOGW(TAG, "WS send failed for fd=%d, dropping client",
-                 s_ws_clients[i]);
-        s_ws_clients[i] = -1;
-      }
+  size_t client_count = 10;
+  int client_fds[10];
+  esp_err_t ret =
+      httpd_get_client_list(a->hd, &client_count, client_fds);
+  if (ret != ESP_OK) {
+    ESP_LOGW(TAG, "httpd_get_client_list failed: %d", ret);
+    free(a);
+    return;
+  }
+
+  ESP_LOGI(TAG, "Broadcasting to %d connected client(s)",
+           (int)client_count);
+
+  for (size_t i = 0; i < client_count; i++) {
+    if (httpd_ws_get_fd_info(a->hd, client_fds[i]) !=
+        HTTPD_WS_CLIENT_WEBSOCKET) {
+      continue;
+    }
+    esp_err_t send_ret =
+        httpd_ws_send_frame_async(a->hd, client_fds[i], &ws_pkt);
+    if (send_ret != ESP_OK) {
+      ESP_LOGW(TAG, "WS send failed for fd=%d: %d", client_fds[i],
+               send_ret);
     }
   }
 
@@ -277,10 +280,6 @@ static void ws_broadcast(const char *data, size_t len) {
 static httpd_handle_t start_webserver(void) {
   httpd_handle_t server = NULL;
   httpd_config_t config = HTTPD_DEFAULT_CONFIG();
-
-  for (int i = 0; i < MAX_WS_CLIENTS; i++) {
-    s_ws_clients[i] = -1;
-  }
 
   ESP_LOGI(TAG, "Starting HTTP server on port %d",
            config.server_port);
