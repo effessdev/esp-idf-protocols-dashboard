@@ -1,9 +1,11 @@
 #include "ws_server.h"
 
 #include "esp_log.h"
+#include <stdio.h>
 #include <string.h>
 
-#define UART_BUF_SIZE 256
+#define WS_SEND_BUF_SIZE 512
+#define WS_JSON_ESCAPE_BUF_SIZE 384
 
 static const char *TAG = "wifi_station";
 
@@ -73,7 +75,7 @@ static const httpd_uri_t ws_uri = {
 
 typedef struct {
   httpd_handle_t hd;
-  char data[UART_BUF_SIZE];
+  char data[WS_SEND_BUF_SIZE];
   size_t len;
 } ws_async_arg_t;
 
@@ -138,6 +140,83 @@ void ws_broadcast(const char *data, size_t len) {
     ESP_LOGW(TAG, "Failed to queue WS broadcast work");
     free(arg);
   }
+}
+
+static size_t json_escape(const char *src, size_t src_len, char *dst,
+                          size_t dst_cap) {
+  size_t out = 0;
+
+  for (size_t i = 0; i < src_len && out + 1 < dst_cap; i++) {
+    unsigned char c = (unsigned char)src[i];
+    const char *esc = NULL;
+    char esc_buf[8];
+
+    switch (c) {
+    case '"':
+      esc = "\\\"";
+      break;
+    case '\\':
+      esc = "\\\\";
+      break;
+    case '\n':
+      esc = "\\n";
+      break;
+    case '\r':
+      esc = "\\r";
+      break;
+    case '\t':
+      esc = "\\t";
+      break;
+    default:
+      // 0x20 is ASCII space; anything below it is a control character
+      // (e.g. \x01, \x07) with no short JSON escape, so fall back to
+      // the generic \u00XX form required by the JSON spec.
+      if (c < 0x20) {
+        // %04x zero-pads to exactly 4 hex digits, since JSON's \uXXXX
+        // escape requires exactly four (e.g. \x01 must become \u0001,
+        // not \u1).
+        snprintf(esc_buf, sizeof(esc_buf), "\\u%04x", c);
+        esc = esc_buf;
+      }
+      break;
+    }
+
+    if (esc != NULL) {
+      size_t esc_len = strlen(esc);
+      if (out + esc_len + 1 > dst_cap) {
+        break;
+      }
+      memcpy(dst + out, esc, esc_len);
+      out += esc_len;
+    } else {
+      dst[out++] = (char)c;
+    }
+  }
+
+  dst[out] = '\0';
+  return out;
+}
+
+void ws_broadcast_protocol_data(const char *protocol,
+                                const char *data, size_t len) {
+  char escaped[WS_JSON_ESCAPE_BUF_SIZE];
+  json_escape(data, len, escaped, sizeof(escaped));
+
+  char json_buf[WS_SEND_BUF_SIZE];
+  int written = snprintf(json_buf, sizeof(json_buf),
+                         "{\"protocol\":\"%s\",\"message\":\"%s\"}",
+                         protocol, escaped);
+  if (written < 0) {
+    ESP_LOGE(TAG, "Failed to format protocol data JSON");
+    return;
+  }
+
+  size_t json_len = (size_t)written;
+  if (json_len >= sizeof(json_buf)) {
+    json_len = sizeof(json_buf) - 1;
+  }
+
+  ws_broadcast(json_buf, json_len);
 }
 
 httpd_handle_t start_webserver(void) {

@@ -52,7 +52,8 @@ void uart_read_task(void *arg) {
     if (len > 0) {
       data[len] = '\0';
       ESP_LOGI(UART_TAG, "Received %d bytes: %s", len, (char *)data);
-      ws_broadcast((const char *)data, (size_t)len);
+      ws_broadcast_protocol_data("uart", (const char *)data,
+                                 (size_t)len);
     }
   }
 

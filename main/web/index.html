@@ -224,7 +224,7 @@
           i2s: makeTerminal("i2s"),
         };
 
-        function connectUart() {
+        function connectWs() {
           const term = terminals.uart;
           const ws = new WebSocket("ws://" + location.host + "/ws");
 
@@ -235,17 +235,25 @@
           ws.onclose = () => {
             setGlobalConnected(false);
             term.push("[disconnected]");
-            setTimeout(connectUart, 2000);
+            setTimeout(connectWs, 2000);
           };
           ws.onerror = () => {
             term.push("[error]");
           };
           ws.onmessage = (event) => {
-            term.push(event.data);
+            let payload;
+            try {
+              payload = JSON.parse(event.data);
+            } catch (err) {
+              term.push(event.data);
+              return;
+            }
+            const target = terminals[payload.protocol] || term;
+            target.push(payload.message);
           };
         }
 
-        connectUart();
+        connectWs();
       })();
     </script>
   </body>
