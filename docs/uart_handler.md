@@ -1,6 +1,4 @@
-# app_main()
-
-It initializes nvs_flash, uart, starts the uart read task, then finally initializes Wi-Fi.
+# uart_handler.c
 
 ## uart_init()
 
