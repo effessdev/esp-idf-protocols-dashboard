@@ -3,6 +3,7 @@
 #include "freertos/task.h"
 #include "nvs_flash.h"
 
+#include "spi_handler.h"
 #include "uart_handler.h"
 #include "wifi_manager.h"
 
@@ -19,6 +20,9 @@ void app_main(void) {
 
   uart_init();
   xTaskCreate(uart_read_task, "uart_read_task", 4096, NULL, 5, NULL);
+
+  spi_slave_init();
+  xTaskCreate(spi_slave_task, "spi_slave_task", 4096, NULL, 5, NULL);
 
   ESP_LOGI(TAG, "Starting Wi-Fi station");
   wifi_init_sta();
