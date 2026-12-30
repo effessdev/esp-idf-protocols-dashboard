@@ -47,6 +47,9 @@ void uart_read_task(void *arg) {
   }
 
   while (1) {
+    /* Reads up to UART_BUF_SIZE - 1 bytes per iteration, so messages
+     * larger than that are logged and broadcast as separate chunks
+     * across iterations. */
     int len = uart_read_bytes(UART_PORT_NUM, data, UART_BUF_SIZE - 1,
                               pdMS_TO_TICKS(100));
     if (len > 0) {
