@@ -69,7 +69,17 @@
         let dirty = false;
 
         function push(text) {
-          buf += text;
+          // Processed one character at a time so a Backspace (0x08)
+          // erases the previously displayed character instead of
+          // being appended as a literal control byte.
+          for (let i = 0; i < text.length; i++) {
+            const code = text.charCodeAt(i);
+            if (code === 0x08) {
+              buf = buf.slice(0, -1);
+            } else {
+              buf += text[i];
+            }
+          }
           if (buf.length > MAX_CHARS) {
             buf = buf.slice(buf.length - MAX_CHARS);
           }
@@ -101,6 +111,8 @@
             push(event.data);
           };
         }
+
+        push("UART Terminal ready. Waiting for data...\r\n");
 
         connectWs();
 
