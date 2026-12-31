@@ -6,31 +6,9 @@
       name="viewport"
       content="width=device-width, initial-scale=1, viewport-fit=cover"
     />
-    <title>ESP32 Protocols Dashboard</title>
+    <meta name="color-scheme" content="dark" />
+    <title>UART Terminal</title>
     <style>
-      :root {
-        --bg: #f3f3f3;
-        --panel: #ffffff;
-        --fg: #1a1a1a;
-        --border: #d0d0d0;
-        --muted: #999999;
-        --accent-on: #2fa84f;
-        --accent-off: #bbbbbb;
-        --header-bg: #e9e9e9;
-      }
-      @media (prefers-color-scheme: dark) {
-        :root {
-          --bg: #121212;
-          --panel: #1a1a1a;
-          --fg: #d8d8d8;
-          --border: #333333;
-          --muted: #666666;
-          --accent-on: #3ddc66;
-          --accent-off: #4a4a4a;
-          --header-bg: #1e1e1e;
-        }
-      }
-
       * {
         box-sizing: border-box;
       }
@@ -41,219 +19,123 @@
         margin: 0;
         padding: 0;
         overscroll-behavior: none;
+        background: #000000;
       }
 
       body {
         display: flex;
         flex-direction: column;
-        background: var(--bg);
-        color: var(--fg);
-        font-family:
-          "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
       }
 
-      header {
-        flex: 0 0 auto;
-        padding: 0.5em 1em;
-        background: var(--header-bg);
-        border-bottom: 1px solid var(--border);
-        display: flex;
-        align-items: center;
-        gap: 0.5em;
-      }
-
-      header h1 {
-        margin: 0;
-        font-size: 1em;
-        font-weight: 600;
-        letter-spacing: 0.02em;
-      }
-
-      .grid {
-        flex: 1 1 auto;
-        min-height: 0;
-        display: grid;
-        grid-template-columns: repeat(5, minmax(0, 1fr));
-      }
-
-      .col {
-        display: flex;
-        flex-direction: column;
-        min-width: 0;
-        min-height: 0;
-        border-right: 1px solid var(--border);
-        background: var(--panel);
-      }
-
-      .col:last-child {
-        border-right: none;
-      }
-
-      .col h2 {
-        flex: 0 0 auto;
-        margin: 0;
-        padding: 0.5em 0.3em;
-        text-align: center;
-        font-size: 0.85em;
-        font-weight: 600;
-        background: var(--header-bg);
-        border-bottom: 1px solid var(--border);
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-      }
-
-      .dot {
-        display: inline-block;
-        width: 0.5em;
-        height: 0.5em;
-        margin-left: 0.4em;
-        border-radius: 50%;
-        background: var(--accent-off);
-        vertical-align: middle;
-      }
-
-      .dot.on {
-        background: var(--accent-on);
-      }
-
-      .term {
+      #term {
         flex: 1 1 auto;
         min-height: 0;
         margin: 0;
-        padding: 0.5em;
+        padding: 0.6em;
         overflow-y: auto;
         overflow-x: hidden;
         white-space: pre-wrap;
         word-break: break-all;
         overflow-wrap: anywhere;
-        font-size: 0.78em;
+        background: #000000;
+        color: #d8d8d8;
+        font-family:
+          "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+        font-size: 0.9em;
         line-height: 1.3em;
+        caret-color: transparent;
       }
 
-      .term:empty::after {
-        content: "\2014";
-        color: var(--muted);
-      }
-
-      .term::-webkit-scrollbar {
+      #term::-webkit-scrollbar {
         width: 8px;
       }
 
-      .term::-webkit-scrollbar-thumb {
-        background: var(--border);
+      #term::-webkit-scrollbar-thumb {
+        background: #333333;
         border-radius: 4px;
       }
     </style>
   </head>
   <body>
-    <header>
-      <h1>ESP32 Protocols Dashboard</h1>
-      <span class="dot" id="dot-global"></span>
-    </header>
-    <div class="grid">
-      <div class="col">
-        <h2>UART</h2>
-        <pre class="term" id="term-uart"></pre>
-      </div>
-      <div class="col">
-        <h2>SPI</h2>
-        <pre class="term" id="term-spi"></pre>
-      </div>
-      <div class="col">
-        <h2>I2C</h2>
-        <pre class="term" id="term-i2c"></pre>
-      </div>
-      <div class="col">
-        <h2>CAN</h2>
-        <pre class="term" id="term-can"></pre>
-      </div>
-      <div class="col">
-        <h2>I2S</h2>
-        <pre class="term" id="term-i2s"></pre>
-      </div>
-    </div>
+    <pre id="term" tabindex="0"></pre>
     <script>
       (function () {
-        const MAX_LINES = 2000;
-        const FLUSH_MS = 100;
+        // Caps retained text so a long-running session or a burst of
+        // UART data can't grow the DOM/memory without bound.
+        const MAX_CHARS = 200000;
 
-        const globalDot = document.getElementById("dot-global");
+        const el = document.getElementById("term");
+        let buf = "";
+        let dirty = false;
 
-        function setGlobalConnected(on) {
-          if (globalDot) globalDot.classList.toggle("on", !!on);
+        function push(text) {
+          buf += text;
+          if (buf.length > MAX_CHARS) {
+            buf = buf.slice(buf.length - MAX_CHARS);
+          }
+          dirty = true;
         }
 
-        function makeTerminal(key) {
-          const el = document.getElementById("term-" + key);
-          let lines = [];
-          let dirty = false;
-
-          function push(text) {
-            const parts = String(text).split("\n");
-            for (const part of parts) {
-              lines.push(part);
-            }
-            if (lines.length > MAX_LINES) {
-              lines = lines.slice(lines.length - MAX_LINES);
-            }
-            dirty = true;
+        function flush() {
+          if (!dirty) return;
+          dirty = false;
+          const nearBottom =
+            el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+          el.textContent = buf;
+          if (nearBottom) {
+            el.scrollTop = el.scrollHeight;
           }
-
-          function flush() {
-            if (!dirty) return;
-            dirty = false;
-            const nearBottom =
-              el.scrollHeight - el.scrollTop - el.clientHeight < 40;
-            el.textContent = lines.join("\n");
-            if (nearBottom) {
-              el.scrollTop = el.scrollHeight;
-            }
-          }
-
-          setInterval(flush, FLUSH_MS);
-
-          return { push: push };
         }
 
-        const terminals = {
-          uart: makeTerminal("uart"),
-          spi: makeTerminal("spi"),
-          i2c: makeTerminal("i2c"),
-          can: makeTerminal("can"),
-          i2s: makeTerminal("i2s"),
-        };
+        setInterval(flush, 100);
+
+        let ws = null;
 
         function connectWs() {
-          const term = terminals.uart;
-          const ws = new WebSocket("ws://" + location.host + "/ws");
+          ws = new WebSocket("ws://" + location.host + "/ws");
 
-          ws.onopen = () => {
-            setGlobalConnected(true);
-            term.push("[connected]");
-          };
           ws.onclose = () => {
-            setGlobalConnected(false);
-            term.push("[disconnected]");
             setTimeout(connectWs, 2000);
           };
-          ws.onerror = () => {
-            term.push("[error]");
-          };
           ws.onmessage = (event) => {
-            let payload;
-            try {
-              payload = JSON.parse(event.data);
-            } catch (err) {
-              term.push(event.data);
-              return;
-            }
-            const target = terminals[payload.protocol] || term;
-            target.push(payload.message);
+            push(event.data);
           };
         }
 
         connectWs();
+
+        function sendByte(ch) {
+          if (ws && ws.readyState === WebSocket.OPEN) {
+            ws.send(ch);
+          }
+        }
+
+        // Keystrokes are sent immediately, one at a time, as raw bytes
+        // over UART. Nothing typed is echoed locally: only data the
+        // STM32 actually sends back is ever shown.
+        window.addEventListener("keydown", (e) => {
+          if (e.ctrlKey || e.metaKey || e.altKey) {
+            return;
+          }
+
+          let ch = null;
+          if (e.key.length === 1) {
+            ch = e.key;
+          } else if (e.key === "Enter") {
+            ch = "\r";
+          } else if (e.key === "Backspace") {
+            ch = "\x7f";
+          } else if (e.key === "Tab") {
+            ch = "\t";
+          }
+
+          if (ch !== null) {
+            e.preventDefault();
+            sendByte(ch);
+          }
+        });
+
+        el.focus();
       })();
     </script>
   </body>

@@ -55,11 +55,17 @@ void uart_read_task(void *arg) {
     if (len > 0) {
       data[len] = '\0';
       ESP_LOGI(UART_TAG, "Received %d bytes: %s", len, (char *)data);
-      ws_broadcast_protocol_data("uart", (const char *)data,
-                                 (size_t)len);
+      ws_broadcast((const char *)data, (size_t)len);
     }
   }
 
   free(data);
   vTaskDelete(NULL);
+}
+
+void uart_send_bytes(const uint8_t *data, size_t len) {
+  if (len == 0) {
+    return;
+  }
+  uart_write_bytes(UART_PORT_NUM, (const char *)data, len);
 }
