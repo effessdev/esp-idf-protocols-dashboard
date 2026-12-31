@@ -53,9 +53,22 @@ void uart_read_task(void *arg) {
     int len = uart_read_bytes(UART_PORT_NUM, data, UART_BUF_SIZE - 1,
                               pdMS_TO_TICKS(100));
     if (len > 0) {
-      data[len] = '\0';
-      ESP_LOGI(UART_TAG, "Received %d bytes: %s", len, (char *)data);
-      ws_broadcast((const char *)data, (size_t)len);
+      /* Only ASCII (0x00-0x7F) is supported; drop any non-ASCII byte
+       * so a WS text frame is never sent containing invalid UTF-8,
+       * which some browsers would reject outright. */
+      int ascii_len = 0;
+      for (int i = 0; i < len; i++) {
+        if (data[i] < 0x80) {
+          data[ascii_len++] = data[i];
+        }
+      }
+
+      if (ascii_len > 0) {
+        data[ascii_len] = '\0';
+        ESP_LOGI(UART_TAG, "Received %d bytes: %s", ascii_len,
+                 (char *)data);
+        ws_broadcast((const char *)data, (size_t)ascii_len);
+      }
     }
   }
 
