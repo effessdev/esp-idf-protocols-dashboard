@@ -61,3 +61,15 @@ S = start, T = stop.
 ### Tips
 
 On ESP-IDF, you can call uart_set_pin(UART_PORT_NUM, tx_io_num, rx_io_num, rts_io_num, cts_io_num) at runtime to reassign TX, RX, RTS, and CTS to different GPIOs, subject to chip-specific pin constraints (such as input-only GPIOs for TX or RTC/strapping pins).
+
+## uart_read_task()
+
+Filters every byte read from UART before broadcasting it over WebSocket, keeping only:
+
+- printable ASCII: `0x20`-`0x7E`
+- newline: `0x0A`
+- backspace: `0x08`
+
+Any other byte (other control characters, `DEL` 0x7F, or non-ASCII) is dropped. This keeps the browser terminal simple: it only ever has to handle "append a printable character", "start a new line", or "erase the previous character" (backspace), and it guarantees the WS text frame is always valid UTF-8.
+
+The identical filter is applied in `ws_server.c` on the reverse path (WebSocket -> UART), so only the same three categories of byte are ever written out to the STM32, regardless of what a WS client sends.

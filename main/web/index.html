@@ -134,11 +134,9 @@
           if (e.key.length === 1) {
             ch = e.key;
           } else if (e.key === "Enter") {
-            ch = "\r";
+            ch = "\n";
           } else if (e.key === "Backspace") {
-            ch = "\x7f";
-          } else if (e.key === "Tab") {
-            ch = "\t";
+            ch = "\x08";
           }
 
           if (ch !== null) {

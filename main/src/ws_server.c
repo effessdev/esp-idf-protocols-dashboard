@@ -31,6 +31,21 @@ static const httpd_uri_t hello_uri = {
     .user_ctx = NULL,
 };
 
+/* Keeps only printable ASCII (0x20-0x7E), newline (0x0A), and
+ * backspace (0x08) bytes, in place. Mirrors the incoming UART filter
+ * so only those bytes are ever written out over UART, regardless of
+ * what a WS client sends. Returns the filtered length. */
+static size_t filter_terminal_bytes(uint8_t *data, size_t len) {
+  size_t out_len = 0;
+  for (size_t i = 0; i < len; i++) {
+    uint8_t b = data[i];
+    if (b == 0x08 || b == 0x0A || (b >= 0x20 && b <= 0x7E)) {
+      data[out_len++] = b;
+    }
+  }
+  return out_len;
+}
+
 static esp_err_t ws_handler(httpd_req_t *req) {
   if (req->method == HTTP_GET) {
     ESP_LOGI(TAG, "WS client connected, fd=%d",
@@ -61,7 +76,11 @@ static esp_err_t ws_handler(httpd_req_t *req) {
     if ((ws_pkt.type == HTTPD_WS_TYPE_TEXT ||
          ws_pkt.type == HTTPD_WS_TYPE_BINARY) &&
         ws_pkt.len > 0) {
-      uart_send_bytes(ws_pkt.payload, ws_pkt.len);
+      size_t filtered_len =
+          filter_terminal_bytes(ws_pkt.payload, ws_pkt.len);
+      if (filtered_len > 0) {
+        uart_send_bytes(ws_pkt.payload, filtered_len);
+      }
     }
   }
 
